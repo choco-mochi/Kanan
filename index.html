@@ -558,17 +558,33 @@ document.querySelectorAll('.project-gallery').forEach((gallery) => {
 (async()=>{
   const PER=10,$=id=>document.getElementById(id),note=$('cnote'),pages=$('cpages'),send=$('csend'),nameEl=$('cname'),textEl=$('ctext'),ind=$('cind'),prev=$('cprev'),next=$('cnext');
   try{nameEl.value=localStorage.getItem('kanan-name')||''}catch(e){}
-  let db=null,uid='local',canEdit=false,all=[],S={};
-  try{
-    db=await claude.use('db');
-    const u=await claude.use('user');
-    if(db&&u){uid=await u.id();canEdit=await u.canEdit()}
-  }catch(e){db=null}
-  if(db){
-    const col=db.collection('comments');
-    S.sub=(cb,er)=>col.orderBy('at','desc').limit(500).onSnapshot(s=>cb(s.docs.map(d=>({id:d.id,...d.data()}))),er);
-    S.add=o=>col.add(o);S.upd=(id,o)=>col.doc(id).update(o);S.del=id=>col.doc(id).delete();
-  }else{
+  let db=false,uid='local',canEdit=false,all=[],S={};
+  // ▼▼ Firebaseの設定(README参照)。Firebaseコンソールの値に置き換えてください ▼▼
+  const FIREBASE_CONFIG={
+    apiKey:"YOUR_API_KEY",
+    authDomain:"YOUR_PROJECT_ID.firebaseapp.com",
+    projectId:"YOUR_PROJECT_ID",
+    appId:"YOUR_APP_ID"
+  };
+  // ▲▲ ここまで ▲▲
+  if(!FIREBASE_CONFIG.apiKey.startsWith('YOUR')){
+    try{
+      const V='10.12.2',B='https://www.gstatic.com/firebasejs/'+V+'/';
+      const [{initializeApp},A,F]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-auth.js'),import(B+'firebase-firestore.js')]);
+      const app=initializeApp(FIREBASE_CONFIG),fs=F.getFirestore(app),auth=A.getAuth(app);
+      uid=(await A.signInAnonymously(auth)).user.uid;
+      const col=F.collection(fs,'comments');
+      S.sub=(cb,er)=>F.onSnapshot(F.query(col,F.orderBy('at','desc'),F.limit(500)),sn=>cb(sn.docs.map(d=>({id:d.id,...d.data()}))),er);
+      S.add=o=>F.addDoc(col,o);
+      S.upd=(id,o)=>F.updateDoc(F.doc(fs,'comments',id),o);
+      S.del=id=>F.deleteDoc(F.doc(fs,'comments',id));
+      db=true;
+    }catch(e){db=false;console.error(e)}
+  }
+  if(!db){
+    if(!FIREBASE_CONFIG.apiKey.startsWith('YOUR'))note.textContent='Firebaseに接続できませんでした。このブラウザ内にのみ保存します。';
+    else note.textContent='Firebase未設定のため、コメントはこのブラウザ内にのみ保存されます。';
+
     const K='kanan-comments';let arr=[];
     try{arr=JSON.parse(localStorage.getItem(K)||'[]')}catch(e){}
     const save=()=>{try{localStorage.setItem(K,JSON.stringify(arr))}catch(e){}S.cb(arr.slice().sort((x,y)=>y.at-x.at))};
@@ -576,7 +592,6 @@ document.querySelectorAll('.project-gallery').forEach((gallery) => {
     S.add=async o=>{arr.push({...o,id:'c'+Date.now()+Math.random().toString(36).slice(2,6)});save()};
     S.upd=async(id,o)=>{arr=arr.map(c=>c.id===id?{...c,...o}:c);save()};
     S.del=async id=>{arr=arr.filter(c=>c.id!==id);save()};
-    note.textContent='このファイルでは、コメントはこのブラウザ内にのみ保存されます。';
   }
   const pad=n=>String(n).padStart(2,'0');
   const fmt=t=>{const d=new Date(t);return isNaN(d)?'':d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate()+' '+pad(d.getHours())+':'+pad(d.getMinutes())};
@@ -604,7 +619,7 @@ document.querySelectorAll('.project-gallery').forEach((gallery) => {
     const act=el('div','cact'),mine=uid&&c.uid===uid;
     if(!isReply)act.appendChild(btn('返信',()=>{act.remove();inline(box,'','REPLY',async(text,name)=>{await S.add({name,text,at:Date.now(),uid,parent:c.id});if(name)try{localStorage.setItem('kanan-name',name)}catch(e){}},true)}));
     if(mine)act.appendChild(btn('編集',()=>{p.remove();act.remove();inline(box,c.text,'SAVE',async x=>{await S.upd(c.id,{text:x,edited:true})})}));
-    if(mine||canEdit)act.appendChild(btn('削除',async()=>{if(!confirm('このコメントを削除しますか？'+(isReply?'':'（返信も削除されます）')))return;try{if(!isReply)for(const r of all.filter(x=>x.parent===c.id))await S.del(r.id);await S.del(c.id)}catch(e){fail('削除できませんでした。')}},'cdel'));
+    if(mine||canEdit)act.appendChild(btn('削除',async()=>{if(!confirm('このコメントを削除しますか？'+(isReply?'':'（返信も削除されます）')))return;try{if(!isReply)for(const r of all.filter(x=>x.parent===c.id))try{await S.del(r.id)}catch(e){}await S.del(c.id)}catch(e){fail('削除できませんでした。')}},'cdel'));
     box.appendChild(act);return box;
   }
   function render(cs){
